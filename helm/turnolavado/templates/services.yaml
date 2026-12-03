@@ -1,0 +1,53 @@
+{{- range .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ . }}
+spec:
+  replicas: {{ $.Values.replicas }}
+  selector:
+    matchLabels: {app: {{ . }}}
+  template:
+    metadata:
+      labels: {app: {{ . }}}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080"}
+    spec:
+      containers:
+      - name: app
+        image: {{ $.Values.image | quote }}
+        envFrom:
+        - configMapRef: {name: turnolavado-legal}
+        - secretRef: {name: {{ $.Values.secret | quote }}}
+        env: [{name: DOMAIN, value: {{ . | quote }}}]
+        ports: [{containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /ready, port: 8080}, periodSeconds: 10}
+        livenessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 20}
+        resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ . }}
+spec:
+  selector: {app: {{ . }}}
+  ports:
+  - {name: http, port: 8080, targetPort: 8080}
+  {{- if eq . "notification" }}
+  - {name: grpc, port: 50051, targetPort: 50051}
+  {{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ . }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ . }}}
+  minReplicas: {{ $.Values.replicas }}
+  maxReplicas: 8
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target: {type: Utilization, averageUtilization: 70}
+{{- end }}

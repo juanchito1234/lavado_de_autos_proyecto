@@ -1,0 +1,7 @@
+image: turnolavado:1.0.0
+replicas: 2
+secret: turnolavado-env
+host: lavadero.example.com
+tlsSecret: turnolavado-tls
+legalNotice: ""
+services: [gateway, auth, tenant, catalog, booking, payment, notification, reporting, audit, bot]

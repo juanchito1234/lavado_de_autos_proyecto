@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: turnolavado-sql
+  annotations: {"helm.sh/hook": "pre-install,pre-upgrade", "helm.sh/hook-weight": "-5", "helm.sh/hook-delete-policy": "before-hook-creation"}
+data:
+{{ (.Files.Glob "migrations/*.sql").AsConfig | indent 2 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: turnolavado-migrate
+  annotations: {"helm.sh/hook": "pre-install,pre-upgrade", "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"}
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: migrate
+        image: flyway/flyway:10-alpine
+        args: ["migrate"]
+        envFrom: [{secretRef: {name: turnolavado-migrations}}]
+        volumeMounts: [{name: sql, mountPath: /flyway/sql}]
+      volumes: [{name: sql, configMap: {name: turnolavado-sql}}]

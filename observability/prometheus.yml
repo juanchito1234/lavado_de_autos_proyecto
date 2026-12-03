@@ -1,0 +1,5 @@
+global: {scrape_interval: 15s}
+scrape_configs:
+- job_name: turnolavado
+  static_configs:
+  - targets: [gateway:8080, auth:8080, tenant:8080, catalog:8080, booking:8080, payment:8080, notification:8080, reporting:8080, audit:8080, bot:8080]

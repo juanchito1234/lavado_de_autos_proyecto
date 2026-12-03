@@ -1,0 +1,15 @@
+name: Revisión pasiva del gateway de pruebas
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+    - uses: actions/checkout@v4
+    - name: Revisar cabeceras y respuestas públicas de staging
+      uses: zaproxy/action-baseline@v0.14.0
+      with:
+        target: ${{ vars.STAGING_URL }}
+        allow_issue_writing: false
+        fail_action: true

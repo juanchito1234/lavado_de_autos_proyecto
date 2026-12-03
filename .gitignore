@@ -1,0 +1,6 @@
+node_modules/
+coverage/
+.env
+.env.runtime
+.s3-config.json
+*.log

@@ -1,0 +1,145 @@
+:root {
+  font:
+    16px/1.5 Inter,
+    system-ui,
+    sans-serif;
+  color: #192d32;
+  background: #f4f7f6;
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+header,
+nav,
+main {
+  padding: 1rem max(1.1rem, calc((100vw - 800px) / 2));
+}
+header {
+  background: #123d42;
+  color: white;
+  padding-top: 2rem;
+  padding-bottom: 1.4rem;
+}
+.brand {
+  font-size: 0.85rem;
+  color: #abe1d4;
+  font-weight: 700;
+}
+h1 {
+  font-size: 1.8rem;
+  line-height: 1.2;
+  margin: 0.55rem 0;
+}
+h2 {
+  font-size: 1.35rem;
+}
+h3 {
+  margin: 0;
+}
+nav {
+  display: flex;
+  gap: 0.45rem;
+  overflow: auto;
+  background: white;
+  border-bottom: 1px solid #ccd9d6;
+}
+button,
+a.action {
+  cursor: pointer;
+  background: #12645b;
+  color: white;
+  border: 0;
+  border-radius: 0.55rem;
+  padding: 0.65rem 0.95rem;
+  font: inherit;
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.55;
+}
+nav button {
+  background: #e7f1ef;
+  color: #204941;
+  white-space: nowrap;
+}
+nav button[aria-current="true"] {
+  background: #123d42;
+  color: white;
+}
+article,
+form,
+details {
+  background: white;
+  border: 1px solid #d3dfdb;
+  padding: 1rem;
+  margin: 0.8rem 0;
+  border-radius: 0.75rem;
+}
+label {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.55rem 0;
+  font-size: 0.92rem;
+}
+input,
+select {
+  width: 100%;
+  padding: 0.65rem;
+  border: 1px solid #a8bcb6;
+  border-radius: 0.4rem;
+  font: inherit;
+  background: white;
+  color: inherit;
+}
+article button {
+  margin: 0.3rem 0.4rem 0 0;
+}
+summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+p {
+  overflow-wrap: anywhere;
+}
+#feedback:empty {
+  display: none;
+}
+#feedback {
+  padding: 0.65rem;
+  background: #e3efeb;
+  border-left: 3px solid #258373;
+}
+small {
+  display: block;
+}
+a {
+  color: #12645b;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* El ancho disponible lo determina la ventana de Telegram. */
+header, nav, main {padding-inline:max(1rem,calc((100% - 60rem)/2))}
+nav,.toolbar {display:flex;flex-wrap:wrap;gap:.5rem}
+nav button, article button,.toolbar button {font-size:.9rem;padding:.5rem .75rem;min-height:40px}
+.toolbar {margin:.85rem 0}
+.records {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.6rem;align-items:start}
+.records > article,.records > p {margin:0;padding:.85rem;border:1px solid #d3dfdb;border-radius:.65rem;background:#f8fbfa;min-width:0}
+.records article p {white-space:pre-line;margin:.4rem 0;color:#314e50}
+.records article button {background:#e4efec;color:#154b43}
+dialog {width:min(28rem,calc(100% - 2rem));max-height:85dvh;box-sizing:border-box;overflow:auto;border:1px solid #cfdfda;border-radius:1rem;padding:1.2rem;color:#192d32}
+dialog:not([open]) {display:none}
+dialog::backdrop {background:rgb(10 34 36 / .48)}
+dialog form {border:0;padding:0;margin-bottom:0}
+dialog button {margin:.4rem .4rem 0 0}
+dialog .secondary {background:#e4efec;color:#154b43}
+dialog [role=alert] {color:#9d322c}
+.filter {display:flex;align-items:end;flex-wrap:wrap;gap:.6rem}
+.filter label {margin:0}
+@media(max-width:440px){nav{gap:.3rem}nav button{padding:.45rem .6rem}.records{grid-template-columns:1fr}}

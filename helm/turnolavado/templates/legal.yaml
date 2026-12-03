@@ -1,0 +1,6 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: turnolavado-legal
+data:
+  LEGAL_NOTICE: {{ .Values.legalNotice | default "" | quote }}

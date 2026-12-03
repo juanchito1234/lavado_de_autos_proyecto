@@ -1,0 +1,120 @@
+name: turnolavado
+x-app: &app
+  image: turnolavado:local
+  build: .
+  env_file: .env.runtime
+  restart: unless-stopped
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    redis: {condition: service_healthy}
+    kafka: {condition: service_healthy}
+    bucket: {condition: service_completed_successfully}
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: migration
+      POSTGRES_DB: lavadero
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?Configura .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Configura .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U migration -d lavadero"], interval: 3s, timeout: 3s, retries: 30}
+  db-role:
+    image: postgres:16-alpine
+    depends_on: {postgres: {condition: service_healthy}}
+    environment:
+      PGHOST: postgres
+      POSTGRES_USER: migration
+      POSTGRES_DB: lavadero
+      PGPASSWORD: ${DB_OWNER_PASSWORD:?Configura .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Configura .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        exec psql --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" --set=ON_ERROR_STOP=1 <<'SQL'
+        \getenv apppass APP_DB_PASSWORD
+        SELECT format('CREATE ROLE lavadero_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', :'apppass')
+        WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'lavadero_app')
+        \gexec
+        SQL
+  migrate:
+    image: flyway/flyway:10-alpine
+    depends_on: {db-role: {condition: service_completed_successfully}}
+    command: migrate
+    environment: {FLYWAY_URL: "jdbc:postgresql://postgres:5432/lavadero", FLYWAY_USER: migration, FLYWAY_PASSWORD: "${DB_OWNER_PASSWORD}"}
+    volumes: ["./db/migration:/flyway/sql:ro"]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes"]
+    volumes: ["redisdata:/data"]
+    healthcheck: {test: ["CMD","redis-cli","ping"], interval: 5s, timeout: 3s, retries: 20}
+  kafka-permissions:
+    image: postgres:16-alpine
+    user: "0:0"
+    volumes: ["kafkadata:/data"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["chown -R 1000:1000 /data && chmod u+rwx /data"]
+  kafka:
+    image: apache/kafka:3.9.0
+    depends_on: {kafka-permissions: {condition: service_completed_successfully}}
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    volumes: ["kafkadata:/tmp/kraft-combined-logs"]
+    healthcheck: {test: ["CMD-SHELL","/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list"], interval: 10s, timeout: 8s, retries: 20}
+  s3:
+    image: chrislusf/seaweedfs:3.85
+    command: ["server","-dir=/data","-s3","-s3.config=/etc/seaweedfs/s3.json"]
+    volumes: ["objects:/data","./.s3-config.json:/etc/seaweedfs/s3.json:ro"]
+  bucket:
+    image: turnolavado:local
+    build: .
+    depends_on: [s3]
+    env_file: .env.runtime
+    command: ["node","scripts/bucket.js"]
+  gateway:
+    <<: *app
+    environment: {DOMAIN: gateway}
+    ports: ["127.0.0.1:8080:8080"]
+  auth:
+    <<: *app
+    environment: {DOMAIN: auth}
+  tenant:
+    <<: *app
+    environment: {DOMAIN: tenant}
+  catalog:
+    <<: *app
+    environment: {DOMAIN: catalog}
+  booking:
+    <<: *app
+    environment: {DOMAIN: booking}
+  payment:
+    <<: *app
+    environment: {DOMAIN: payment}
+  notification:
+    <<: *app
+    environment: {DOMAIN: notification}
+  reporting:
+    <<: *app
+    environment: {DOMAIN: reporting}
+  audit:
+    <<: *app
+    environment: {DOMAIN: audit}
+  bot:
+    <<: *app
+    environment: {DOMAIN: bot}
+volumes:
+  pgdata: {}
+  redisdata: {}
+  kafkadata: {}
+  objects: {}

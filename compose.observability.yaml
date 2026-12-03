@@ -1,0 +1,9 @@
+services:
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    volumes: ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+  collector:
+    image: otel/opentelemetry-collector:0.121.0
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./observability/collector.yml:/etc/otel/config.yaml:ro"]

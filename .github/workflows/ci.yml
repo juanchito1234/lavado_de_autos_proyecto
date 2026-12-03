@@ -1,0 +1,33 @@
+name: Verificar y publicar
+on: [push, workflow_dispatch]
+permissions: {contents: read, packages: write}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with: {node-version: 20}
+    - run: npm ci
+    - run: npm test -- --coverage
+    - run: npm run local && npm run pact
+    - uses: azure/setup-helm@v4
+    - run: npm run integration
+    - run: npm run contracts && git diff --exit-code
+    - run: helm lint helm/turnolavado
+    - if: github.ref == 'refs/heads/main'
+      uses: docker/login-action@v3
+      with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
+    - if: github.ref == 'refs/heads/main'
+      run: |
+        IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+        docker build -t "$IMAGE" .
+        docker push "$IMAGE"
+        if [ -n "$KUBE_CONFIG" ]; then
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
+          helm upgrade --install turnolavado helm/turnolavado -n lavaderos --create-namespace --set image="$IMAGE" --set host="$PUBLIC_HOST" --atomic
+        fi
+      env:
+        KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}
