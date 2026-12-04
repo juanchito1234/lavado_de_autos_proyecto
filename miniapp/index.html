@@ -18,6 +18,14 @@
       <p id="feedback" role="status">Conectando con Telegram…</p>
       <section id="view"></section>
     </main>
+    <dialog id="confirmation" aria-labelledby="confirmation-title" aria-describedby="confirmation-detail">
+      <h3 id="confirmation-title"></h3>
+      <p id="confirmation-detail"></p>
+      <form method="dialog" class="action-row">
+        <button type="submit" value="accept"></button>
+        <button type="submit" value="back" autofocus></button>
+      </form>
+    </dialog>
     <script type="module" src="app.js"></script>
   </body>
 </html>

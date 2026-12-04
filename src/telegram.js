@@ -1,4 +1,5 @@
 import express from "express";
+import { Agent } from "node:https";
 import axios from "axios";
 import { Telegraf, Markup } from "telegraf";
 import { z } from "zod";
@@ -23,7 +24,7 @@ const hour = (x) =>
   });
 const button = (s, v) => Markup.button.callback(s, v),
   kb = (buttons) => Markup.inlineKeyboard(buttons.map((b) => [b]));
-async function call(s, name, data = {}, params = {}) {
+async function call(s, name, data = {}, params = {}, agent = false) {
   const op = operations[name],
     path = op.path.replace(/\{(\w+)\}/g, (_, k) => params[k] || s.tenant);
   const client = axios.create({ baseURL: root(), timeout: 30000 });
@@ -42,12 +43,12 @@ async function call(s, name, data = {}, params = {}) {
         url: path,
         params: op.method === "get" ? data : undefined,
         data: op.method === "get" ? undefined : data,
-        headers: { "X-Bot-Secret": env.BOT_INTERNAL_SECRET },
+        headers: agent ? {} : { "X-Bot-Secret": env.BOT_INTERNAL_SECRET },
       })
     ).data;
   }
   try {
-    if (name === "availability") {
+    if (name === "availability" && !agent) {
       const key = [
         s.tenant,
         s.user_id,
@@ -80,23 +81,46 @@ async function call(s, name, data = {}, params = {}) {
   }
 }
 export function mountBot(app, store = redis) {
-  const bot = new Telegraf(env.BOT_TOKEN);
+  const bot = new Telegraf(env.BOT_TOKEN, {
+    telegram: { agent: new Agent({ family: 4, keepAlive: true }) },
+  });
+  let loadingBotInfo;
+  const stages = new WeakMap();
+  function diagnostic(update, error) {
+    const msg = String(error?.message || "");
+    const reason = msg.includes("Chat ocupado") ? "LOCK_BUSY" :
+      msg.includes("client is closed") ? "REDIS_CLOSED" :
+      msg.includes("offline") ? "REDIS_OFFLINE" :
+      msg.includes("READONLY") ? "REDIS_READONLY" :
+      msg.includes("MISCONF") ? "REDIS_PERSISTENCE" :
+      msg.includes("WRONGTYPE") ? "REDIS_WRONGTYPE" :
+      msg.includes("button URL") ? "INVALID_BUTTON_URL" :
+      error?.response?.error_code || String(error?.code || error?.name || "ERROR").replace(/[^A-Za-z0-9_]/g,"").slice(0,40);
+    console.error(JSON.stringify({event:"webhook_failure",stage:stages.get(update)||"dispatch",reason}));
+  }
+  bot.catch(error => { throw error; });
   bot.use(async (ctx, next) => {
     if (ctx.chat?.type !== "private") return;
     const key = "bot:session:" + ctx.chat.id,
       lock = key + ":lock",
       token = String(ctx.update.update_id);
+    stages.set(ctx.update,"session_lock");
     if (!(await store.set(lock, token, { NX: true, EX: 180 })))
       throw Error("Chat ocupado");
+    try {
+    stages.set(ctx.update,"session_read");
     const s = JSON.parse((await store.get(key)) || "{}");
     ctx.state.s = s;
+    if (ctx.callbackQuery || ctx.message?.text?.startsWith("/")) delete s.ai;
     if (s.handled?.includes(token)) {
-      await store.del(lock);
       return;
     }
     try {
+      stages.set(ctx.update,"handler");
       await next();
     } catch (e) {
+      diagnostic(ctx.update,e);
+      stages.set(ctx.update,"error_reply");
       const error = e.response?.data?.error;
       if (error?.code === "FULL" && error.details.alternatives?.length) {
         s.slots = error.details.alternatives;
@@ -116,16 +140,20 @@ export function mountBot(app, store = redis) {
           error?.message ||
             "No pudimos completar la operación. Usa /menu para volver a intentarlo.",
         );
-    } finally {
+    }
+      stages.set(ctx.update,"session_save");
       s.handled = [...(s.handled || []).slice(-63), token];
       await store.set(key, JSON.stringify(s), { EX: 86400 });
+    } finally {
       await store.eval(
         "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end",
         { keys: [lock], arguments: [token] },
-      );
+      ).catch(error => {stages.set(ctx.update,"session_unlock");throw error;});
     }
   });
   const session = (c) => c.state.s;
+  // Buttons sent by an older bot version may still be present in the chat.
+  bot.action(/^groq_accept:(\d+)$/, c => menu(c));
   function appLink(s, view = "agenda") {
     return env.PUBLIC_URL + "/app/?tenant=" + s.tenant + "&view=" + view;
   }
@@ -141,7 +169,7 @@ export function mountBot(app, store = redis) {
       rows.push(
         Markup.button.webApp("Administración e informes", appLink(s, "admin")),
       );
-    return c.reply("¿Qué deseas hacer?", kb(rows));
+    return c.reply("¿Qué deseas hacer? Puedes usar los botones o escribir, por ejemplo, «quiero reservar un lavado».", kb(rows));
   }
   bot.start(async (c) => {
     const s = session(c);
@@ -191,6 +219,16 @@ export function mountBot(app, store = redis) {
     return menu(c);
   });
   bot.command("menu", menu);
+  bot.command("asistente", c => {
+    session(c).step = null;
+    return menu(c);
+  });
+  bot.command("sin_ia", async c => {
+    delete session(c).aiConsent;
+    delete session(c).aiRequest;
+    delete session(c).ai;
+    return c.reply("Asistente desactivado. Puedes seguir usando /menu.");
+  });
   async function reserve(c) {
     const s = session(c);
     if (!s.access_token) return menu(c);
@@ -329,16 +367,17 @@ export function mountBot(app, store = redis) {
     s.cancel = null;
     await c.reply("Reserva cancelada.");
   });
-  bot.command("reportes", async (c) => {
+  async function reports(c) {
     const s = session(c);
     if (!["ADMIN", "OWNER"].includes(s.role))
       return c.reply("Se requiere el rol de administrador o dueño.");
-    await c.reply(
-      "Selecciona el período del informe.",
-      kb([Markup.button.webApp("Generar PDF", appLink(s, "reportes"))]),
-    );
-  });
-  bot.command("audit", async (c) => {
+    return c.reply("Selecciona el período del informe.",
+      kb([Markup.button.webApp("Generar PDF", appLink(s, "reportes"))]));
+  }
+  bot.command("reportes", reports);
+  async function audit(c) {
+    if (!["OWNER", "ADMIN"].includes(session(c).role))
+      return c.reply("Se requiere el rol de administrador o dueño.");
     const list = await call(session(c), "audit");
     for (const text of chunks(
       list
@@ -347,7 +386,8 @@ export function mountBot(app, store = redis) {
         .join("\n") || "Sin registros.",
     ))
       await c.reply(text);
-  });
+  }
+  bot.command("audit", audit);
   bot.on("text", async (c) => {
     const s = session(c),
       text = c.message.text.trim();
@@ -407,6 +447,33 @@ export function mountBot(app, store = redis) {
         kb([button("Confirmar reserva", "book")]),
       );
     }
+    if (!s.access_token || text.startsWith("/")) return menu(c);
+    const words = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+    if (/\bauditoria\b/.test(words)) return audit(c);
+    if (/\b(informes?|reportes?|pdf)\b/.test(words)) return reports(c);
+    if (/\b(privacidad|datos personales|perfil|promociones)\b/.test(words))
+      return c.reply("Abre la sección de privacidad.", kb([Markup.button.webApp("Mi privacidad", appLink(s, "privacidad"))]));
+    if (/\b(reprogram\w*|reagend\w*|cambiar (?:la |mi )?(?:fecha|hora)|agenda del lavadero)\b/.test(words))
+      return c.reply("Elige la cita en tu agenda.", kb([Markup.button.webApp("Abrir agenda", appLink(s))]));
+    if (/\b(cancel\w*|anular|pagar|pagos?|mis (?:citas|reservas)|historial|(?:ver|consultar|revisar) mi (?:cita|reserva))\b/.test(words))
+      return mine(c);
+    if (/\b(administr\w*|configur\w*|agregar|editar|eliminar|modificar|desactivar)\b/.test(words)) {
+      if (!["OWNER", "ADMIN"].includes(s.role)) return menu(c);
+      return c.reply("Elige qué deseas gestionar.", kb([Markup.button.webApp("Abrir administración", appLink(s, "admin"))]));
+    }
+    if (/\b(reservar|reserva|agendar|cita|turno|disponibilidad|lavar)\b/.test(words)) return reserve(c);
+    if (/\b(servicios?|catalogo|tarifas?|precios?)\b/.test(words)) {
+      const catalog = await call(s, "catalog");
+      if (!catalog.length) return c.reply("Tu lavadero aún no tiene servicios en el catálogo.");
+      const lines = catalog.map(item => {
+        const prices = item.prices.map(p => p.type + ": " + money(p.price_cents));
+        return item.name + " (" + item.default_duration_min + " min)" + (prices.length ? " · " + prices.join(", ") : "");
+      });
+      const parts = chunks(lines.join("\n"));
+      for (const [i, part] of parts.entries())
+        await c.reply(part, i === parts.length - 1 ? kb([button("Reservar", "reserve")]) : undefined);
+      return;
+    }
     return menu(c);
   });
   bot.on("callback_query", (c) => c.answerCbQuery());
@@ -419,13 +486,19 @@ export function mountBot(app, store = redis) {
     )
       return res.sendStatus(403);
     try {
+      // Share the initial lookup, but let the next delivery retry a failed one.
+      if (!bot.botInfo) {
+        loadingBotInfo ??= bot.telegram.getMe().finally(() => { loadingBotInfo = undefined; });
+        bot.botInfo = await loadingBotInfo;
+      }
       if (req.body.callback_query)
         await bot.telegram
           .answerCbQuery(req.body.callback_query.id)
           .catch(() => {});
       await bot.handleUpdate(req.body);
       res.sendStatus(200);
-    } catch {
+    } catch (error) {
+      diagnostic(req.body,error);
       res.sendStatus(503);
     }
   });

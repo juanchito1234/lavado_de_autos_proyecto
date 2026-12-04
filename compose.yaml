@@ -112,7 +112,10 @@ services:
     environment: {DOMAIN: audit}
   bot:
     <<: *app
-    environment: {DOMAIN: bot}
+    environment:
+      DOMAIN: bot
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
 volumes:
   pgdata: {}
   redisdata: {}

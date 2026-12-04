@@ -17,7 +17,7 @@ test("Webhook simulado: consentimiento, catálogo, reserva, pago, cancelación y
         return "OK";
       },
       del: (k) => memory.delete(k),
-      eval: (s, o) => memory.delete(o.keys[0]),
+      eval: async (s, o) => memory.delete(o.keys[0]),
     };
   Object.assign(process.env, {
     BOT_TOKEN: "12345:dummy",
@@ -29,6 +29,9 @@ test("Webhook simulado: consentimiento, catálogo, reserva, pago, cancelación y
   });
   mountBot(app, store);
   const sent = [];
+  nock("https://api.telegram.org")
+    .post("/bot12345:dummy/getMe")
+    .replyWithError({ code: "ETIMEDOUT", message: "Connection timed out" });
   const tg = nock("https://api.telegram.org").persist();
   tg.post("/bot12345:dummy/getMe").reply(200, {
     ok: true,
@@ -119,10 +122,15 @@ test("Webhook simulado: consentimiento, catálogo, reserva, pago, cancelación y
   }
   try {
     await request(app).post("/telegram").send({}).expect(403);
+    await request(app).post("/telegram")
+      .set("x-telegram-bot-api-secret-token", "hook")
+      .send({ update_id: 0 })
+      .expect(503);
     await update("/start " + tenant);
     await update("accept", true);
     await update("/menu");
-    await update("/reservar");
+    await update("Voy a hacer una reserva");
+    expect(sent.at(-1)).toBe("Selecciona el tipo de vehículo.");
     await update("vehicle:0", true);
     await update("service:0", true);
     await update("mañana");

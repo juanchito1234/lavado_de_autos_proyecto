@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 const contents = readFileSync(".env", "utf8")
   .split(/\r?\n/)
-  .filter((x) => !/^\s*(DB_OWNER_PASSWORD|APP_DB_PASSWORD)=/.test(x))
+  .filter((x) => !/^\s*(DB_OWNER_PASSWORD|APP_DB_PASSWORD|GROQ_API_KEY)=/.test(x))
   .join("\n");
 writeFileSync(".env.runtime", contents, { mode: 0o600 });
 const values = Object.fromEntries(

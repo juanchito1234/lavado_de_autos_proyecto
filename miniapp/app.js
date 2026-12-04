@@ -8,6 +8,18 @@ let session,
   services = [],
   vehicles = [],
   active = "";
+const previewRole = window.parent !== window && ["OWNER","ADMIN","EMPLOYEE","CLIENT"].includes(qs.get("preview")) ? qs.get("preview") : null;
+function example(url,method){
+  if(method !== "GET") throw Error("Vista previa de solo lectura.");
+  const path=url.split("?")[0].slice(base.length);
+  const service={id:"lavado",name:"Lavado exterior",default_duration_min:30,prices:[{type:"Automóvil",vehicle_type_id:"auto",price_cents:2500000}]};
+  const day=new URL(url,location.origin).searchParams.get("date") || today();
+  const booking={id:"demo",client_id:"demo",service:"Lavado exterior",start_time:day+"T10:00:00-05:00",plate:"ABC123",status:"CONFIRMED",price_cents:2500000};
+  const user={id:"demo",full_name:"Andrea · Ejemplo",role:previewRole,active:true,telegram_id:"123456",consent_at:today(),bookings:[booking]};
+  const data={"":{name:"Lavadero de ejemplo"},"/catalog":[service],"/vehicles":[{id:"auto",type:"Automóvil"}],"/bookings":[booking],"/users":{items:[user]},"/schedule":{weekly:[{day_of_week:1,open_time:"08:00",close_time:"18:00",max_positions:2,max_staff:2}],overrides:[]},"/incidents":[],"/me":user,"/audit":[],"/availability":{slots:[]}};
+  if(!(path in data)) throw Error("Acción disponible en la cuenta real.");
+  return data[path];
+}
 const admin = () => ["OWNER", "ADMIN"].includes(session.role),
   today = () => new Date(Date.now() - 18000000).toISOString().slice(0, 10);
 const labels = {
@@ -32,6 +44,7 @@ function el(tag, text, parent = view) {
   return x;
 }
 async function request(url, method = "GET", data, retry = true) {
+  if(previewRole) return example(url,method);
   const r = await fetch(url, {
     method,
     headers: {
@@ -58,8 +71,29 @@ async function login() {
     false,
   );
 }
+function confirmAction(title, detail, acceptLabel, destructive = false) {
+  const popup = document.querySelector("#confirmation");
+  const accept = popup.querySelector('[value="accept"]');
+  const back = popup.querySelector('[value="back"]');
+  popup.querySelector("h3").textContent = title;
+  popup.querySelector("p").textContent = detail;
+  accept.textContent = acceptLabel;
+  back.textContent = "Volver";
+  accept.classList.toggle("cancel", destructive);
+  back.classList.toggle("cancel", !destructive);
+  popup.querySelector("form").append(destructive ? accept : back);
+  popup.returnValue = "";
+  const result = new Promise(resolve => {
+    popup.addEventListener("close", () => resolve(popup.returnValue === "accept"), { once: true });
+  });
+  popup.showModal();
+  back.focus();
+  return result;
+}
 function action(parent, label, fn) {
   const b = el("button", label, parent);
+  const last = parent.querySelector(":scope > button.cancel");
+  if (last) parent.insertBefore(b, last);
   b.type = "button";
   b.onclick = async () => {
     b.disabled = true;
@@ -115,13 +149,13 @@ function form(parent, title, fields, submit, fn) {
     inputs[key] = x;
   }
   const b = el("button", submit, f);
-  if(dialog) action(f, "Volver", () => dialog.close()).className = "secondary";
+  if(dialog) action(f, "Volver", () => dialog.close()).className = "cancel";
   f.onsubmit = async (e) => {
     e.preventDefault();
     b.disabled = true;
     feedback.textContent = "";
     try {
-      await fn(
+      const completed = await fn(
         Object.fromEntries(
           Object.entries(inputs).map(([k, x]) => [
             k,
@@ -129,7 +163,7 @@ function form(parent, title, fields, submit, fn) {
           ]),
         ),
       );
-      if(dialog?.open) dialog.close();
+      if(dialog?.open && completed !== false) dialog.close();
     } catch (err) {
       if(dialog){
         const error = dialog.querySelector("[role=alert]") || el("p", undefined, dialog);
@@ -169,6 +203,8 @@ async function agenda(day = today()) {
     );
     el("small", money(r.price_cents), card);
     const own = r.client_id === session.user_id;
+    const actions = el("div", undefined, card);
+    actions.className = "action-row";
     const update = async (b) => {
       await request(base + "/bookings/" + r.id, "PATCH", b);
       await agenda(day);
@@ -180,8 +216,8 @@ async function agenda(day = today()) {
         IN_PROGRESS: "COMPLETED",
       }[r.status];
       if (next)
-        action(card, "Marcar " + labels[next], async () => {
-          if (confirm("¿Cambiar a " + labels[next] + "?"))
+        action(actions, "Marcar " + labels[next], async () => {
+          if (await confirmAction("Cambiar estado de la cita", r.service + " · " + r.plate, "Marcar " + labels[next]))
             await update({ status: next });
         });
     }
@@ -190,14 +226,14 @@ async function agenda(day = today()) {
       ["PENDING", "CONFIRMED"].includes(r.status) &&
       when > Date.now()
     ) {
-      action(card, "Cancelar", async () => {
+      action(actions, "Cancelar", async () => {
         const fee =
           when - Date.now() < 3600000 ? Math.round(r.price_cents * 0.2) : 0;
-        if (confirm("¿Cancelar con penalización de " + money(fee) + "?"))
+        if (await confirmAction("¿Cancelar esta reserva?", r.service + " · " + r.plate + ". Penalización: " + money(fee) + ".", "Cancelar reserva", true))
           await update({ status: "CANCELLED", accepted_fee_cents: fee });
-      });
+      }).className = "cancel";
       form(
-        card,
+        actions,
         "Reprogramar",
         [["day", "Nueva fecha", "date", day]],
         "Ver horarios",
@@ -211,7 +247,7 @@ async function agenda(day = today()) {
           const free = a.slots.filter((x) => x.available);
           if (!free.length) throw Error("Sin cupos en esa fecha.");
           form(
-            card,
+            actions,
             "",
             [
               pair(
@@ -281,7 +317,7 @@ async function administration() {
       post("/catalog/" + s.id, "PATCH"),
     );
     action(card, "Retirar servicio", async () => {
-      if (confirm("¿Retirar este servicio del catálogo?"))
+      if (await confirmAction("¿Retirar el servicio?", s.name + " dejará de aparecer en el catálogo.", "Retirar servicio", true))
         await post("/catalog/" + s.id, "DELETE")();
     });
   }
@@ -407,12 +443,13 @@ async function administration() {
       [pair("role", "Nuevo rol", roles)],
       "Cambiar rol",
       async (b) => {
-        if (confirm("¿Aplicar este cambio de permisos?"))
-          await post("/users/" + u.id, "PATCH")(b);
+        if (!await confirmAction("¿Cambiar el rol?", "Nuevo rol: " + (labels[b.role] || b.role) + ".", "Aplicar cambio"))
+          return false;
+        await post("/users/" + u.id, "PATCH")(b);
       },
     );
     action(c, "Desactivar", async () => {
-      if (confirm("¿Desactivar este usuario?"))
+      if (await confirmAction("¿Desactivar este usuario?", u.full_name || u.telegram_id, "Desactivar usuario", true))
         await post("/users/" + u.id, "DELETE")();
     });
   }
@@ -514,7 +551,7 @@ async function privacy() {
     },
   );
   action(view, "Solicitar supresión", async () => {
-    if (confirm("¿Suprimir tus datos personales de este lavadero?")) {
+    if (await confirmAction("¿Suprimir tus datos personales?", "Se eliminarán tus datos personales de este lavadero.", "Suprimir datos", true)) {
       await request(base + "/me", "DELETE");
       tg.close();
     }
@@ -533,11 +570,9 @@ async function open(key) {
   }[key]();
 }
 try {
-  if (!tg?.initData || !tenant)
+  if (!previewRole && (!tg?.initData || !tenant))
     throw Error("Abre esta Mini App desde el menú de tu lavadero en Telegram.");
-  tg.ready();
-  tg.expand();
-  await login();
+  if(previewRole){session={role:previewRole,user_id:"demo"};}else{tg.ready();tg.expand();await login();}
   const t = await request(base);
   document.querySelector("#name").textContent = t.name;
   document.querySelector("#identity").textContent = labels[session.role];
@@ -553,6 +588,22 @@ try {
   ];
   for (const [k, l] of tabs) {
     action(document.querySelector("#nav"), l, () => open(k)).dataset.key = k;
+  }
+  if(admin() && !previewRole){
+    action(document.querySelector("#nav"),"Vista previa de roles",()=>{
+      const box=el("dialog",undefined,document.body);
+      box.style.cssText="width:min(56rem,96vw);max-height:94dvh";
+      box.setAttribute("aria-label","Vista previa de roles");
+      el("h3","Vista previa · Datos de ejemplo",box);
+      const label=el("label","Ver la Mini App como",box);
+      const select=el("select",undefined,label);
+      for(const role of ["CLIENT","EMPLOYEE","ADMIN","OWNER"])el("option",labels[role],select).value=role;
+      action(box,"Volver a mi cuenta",()=>box.close());
+      const frame=el("iframe",undefined,box);
+      frame.style.cssText="width:100%;height:64dvh;border:0;margin-top:.75rem";
+      const show=()=>{frame.title="Vista de "+labels[select.value];frame.src=location.pathname+"?preview="+select.value+"&tenant=ejemplo";};
+      select.onchange=show;box.addEventListener("close",()=>box.remove());box.showModal();show();
+    });
   }
   await open(
     tabs.some(([k]) => k === qs.get("view")) ? qs.get("view") : "agenda",
